@@ -1,4 +1,4 @@
-# HOTSPOT MASTER v0.0.1-beta.1 — Realme 3 (4/64) / Android 10, non-root
+# HOTSPOT MASTER v0.0.1-beta.2 — Realme 3 (4/64) / Android 10, non-root
 
 Package: `com.hotspotmaster.app` • minSdk 29 • targetSdk 29 • Java, tanpa library UI (APK kecil).
 
@@ -45,3 +45,14 @@ Rilis beta pertama HOTSPOT MASTER untuk uji coba di perangkat Realme 3 (Android 
 - Optimasi: tanpa service permanen, QR dibuat dengan satu `setPixels`, state aman dari rotasi, izin hanya `RECEIVE_BOOT_COMPLETED`, R8 + shrink resources.
 - APK rilis ditandatangani dengan keystore rilis dan dipublikasikan sebagai pre-release beta.
 - Catatan jujur: build ini belum diuji di perangkat. Status hotspot hanya perkiraan dari antarmuka AP, kuota adalah total data seluler perangkat, dan di ColorOS izin latar belakang/auto-launch perlu diaktifkan agar alarm berjalan andal.
+
+## Rilis 0.0.1-beta.2
+
+Rilis beta kedua HOTSPOT MASTER untuk uji coba di perangkat Realme 3 (Android 10, non-root).
+
+- Hotspot internet otomatis saat aplikasi dibuka lewat Layanan Aksesibilitas "Hotspot otomatis (HOTSPOT MASTER)": aplikasi membuka layar hotspot sistem, menyalakan Wi-Fi hotspot (tethering sistem yang tetap membagikan internet), membaca SSID dan sandi, lalu kembali sendiri ke aplikasi.
+- QR Wi-Fi, SSID, dan sandi hotspot aktif langsung ditampilkan; ketuk QR untuk memperbesar. Tombol "Matikan Hotspot" dan "Nyalakan Hotspot" memakai otomasi yang sama.
+- Jika layanan aksesibilitas belum aktif, aplikasi menyediakan tombol untuk membukanya di Setelan; tersedia juga pengaturan hotspot manual dan profil QR cadangan bila tampilan ColorOS tidak dikenali.
+- Izin aplikasi dikurangi menjadi hanya `RECEIVE_BOOT_COMPLETED` (tanpa izin lokasi, Wi-Fi, maupun `INTERNET`); otomasi memakai layanan aksesibilitas yang diaktifkan pengguna.
+- Tetap mendukung statistik data seluler, batas waktu/kuota berbasis AlarmManager, dan optimasi APK kecil (R8 + shrink resources).
+- Catatan jujur: build ini belum diuji di perangkat. Tampilan ColorOS dapat berbeda dari acuan Android 10 AOSP; jika otomasi gagal, aplikasi menampilkan alasannya dan pengguna dapat memakai alur manual. Sandi hotspot yang tersamar dibaca lewat dialog sandi sementara.

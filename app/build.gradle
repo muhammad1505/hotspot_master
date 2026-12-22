@@ -27,8 +27,8 @@ android {
         applicationId 'com.hotspotmaster.app'
         minSdk 29
         targetSdk 29   // Android 10 (Realme 3). Dipasang manual (sideload), bukan untuk Play Store.
-        versionCode 3
-        versionName '0.0.1-beta.1'
+        versionCode 4
+        versionName '0.0.1-beta.2'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
