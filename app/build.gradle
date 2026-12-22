@@ -1,0 +1,67 @@
+import java.util.Properties
+
+plugins { id 'com.android.application' }
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+def signingValue = { String property, String envName ->
+    def value = keystoreProperties.getProperty(property)
+    if (value == null || value.trim().isEmpty()) {
+        value = System.getenv(envName)
+    }
+    return (value == null || value.trim().isEmpty()) ? null : value.trim()
+}
+
+def releaseKeystorePath = signingValue('storeFile', 'KEYSTORE_FILE')
+def releaseKeystoreFile = releaseKeystorePath == null ? null :
+    (new File(releaseKeystorePath).isAbsolute() ? new File(releaseKeystorePath) : rootProject.file(releaseKeystorePath))
+
+android {
+    namespace 'com.hotspotmaster.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.hotspotmaster.app'
+        minSdk 29
+        targetSdk 29   // Android 10 (Realme 3). Dipasang manual (sideload), bukan untuk Play Store.
+        versionCode 3
+        versionName '0.0.1-beta.1'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    if (releaseKeystoreFile != null && releaseKeystoreFile.exists()) {
+        signingConfigs {
+            release {
+                storeFile releaseKeystoreFile
+                storePassword signingValue('storePassword', 'KEYSTORE_PASSWORD')
+                keyAlias signingValue('keyAlias', 'KEY_ALIAS')
+                keyPassword signingValue('keyPassword', 'KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true      // R8: perkecil dan optimalkan kode
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Ditandatangani keystore rilis dari keystore.properties (lokal) atau secret env (CI).
+            def releaseSigning = signingConfigs.findByName('release')
+            if (releaseSigning != null) {
+                signingConfig releaseSigning
+            }
+        }
+    }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false  // targetSdk 29 memicu peringatan "kedaluwarsa" khusus Play Store
+    }
+}
+
+dependencies {
+    implementation 'com.google.zxing:core:3.5.3'
+}
