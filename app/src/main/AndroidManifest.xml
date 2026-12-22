@@ -1,6 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Hanya izin yang benar-benar dipakai. INTERNET/READ_PHONE_STATE/POST_NOTIFICATIONS tidak dibutuhkan. -->
+    <!-- Hanya izin yang dipakai: alarm boot, serta hotspot lokal otomatis + QR (lokasi & Wi-Fi).
+         INTERNET/READ_PHONE_STATE/POST_NOTIFICATIONS tidak dibutuhkan. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <application
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"

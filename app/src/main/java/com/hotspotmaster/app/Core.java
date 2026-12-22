@@ -88,6 +88,25 @@ final class Core {
     return false;
   }
 
+  // ---------- QR Wi-Fi ----------
+
+  /** Format QR Wi-Fi standar (WIFI:T:...;S:...;P:...;;) untuk dibagikan ke perangkat lain. */
+  static String wifiQrPayload(String ssid, String pass) {
+    boolean open = pass == null || pass.isEmpty();
+    return "WIFI:T:" + (open ? "nopass" : "WPA") + ";S:" + escWifi(ssid) + ";"
+        + (open ? "" : "P:" + escWifi(pass) + ";") + ";";
+  }
+
+  private static String escWifi(String s) {
+    StringBuilder b = new StringBuilder(s.length() + 4);
+    for (int i = 0; i < s.length(); i++) {
+      char ch = s.charAt(i);
+      if (ch == '\\' || ch == ';' || ch == ',' || ch == ':' || ch == '"') b.append('\\');
+      b.append(ch);
+    }
+    return b.toString();
+  }
+
   // ---------- alarm ----------
 
   private static PendingIntent alarmPi(Context c, String action, int req) {
