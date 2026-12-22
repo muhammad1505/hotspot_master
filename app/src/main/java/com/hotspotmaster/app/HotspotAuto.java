@@ -75,15 +75,15 @@ final class HotspotAuto {
 
   private static final Handler handler = new Handler(Looper.getMainLooper());
   private static final ArrayList<Listener> listeners = new ArrayList<>();
-  @Volatile private static AccessibilityService service;
+  private static volatile AccessibilityService service;
   private static Context appContext;
 
-  @Volatile private static boolean running;
-  @Volatile private static int operation = OP_NONE;
-  @Volatile private static boolean hotspotOn;
-  @Volatile private static String ssid;
-  @Volatile private static String password;
-  @Volatile private static String error;
+  private static volatile boolean running;
+  private static volatile int operation = OP_NONE;
+  private static volatile boolean hotspotOn;
+  private static volatile String ssid;
+  private static volatile String password;
+  private static volatile String error;
 
   private static boolean checkPending;
   private static boolean toggleClicked;
