@@ -97,8 +97,10 @@ mengubah kode.
 - Jangan menambah aturan ProGuard yang terlalu luas. `com.google.zxing:core`
   adalah Java murni dan tidak butuh keep rule; untuk kode baru yang diakses
   lewat reflection, tambahkan keep rule spesifik.
-- Hotspot lokal memakai API publik `WifiManager.startLocalOnlyHotspot()`; jangan
-  memakai hidden API/reflection untuk menyalakan tethering sistem.
+- Otomasi hotspot memakai `AccessibilityService` publik untuk menekan sakelar
+  dan membaca layar pengaturan hotspot sistem; jangan memakai hidden API,
+  reflection, root, atau `startLocalOnlyHotspot()` (tanpa internet) untuk alur
+  utama hotspot internet.
 - Baseline v0.0.1-beta.1: APK signed 65.216 byte. Jika ukuran melonjak, periksa
   `classes.dex`, `resources.arsc`, dan aset besar sebelum menambah dependency
   baru.
@@ -116,13 +118,16 @@ mengubah kode.
 
 ## 7. Batasan Android 10 yang wajib dijaga
 
-- Aplikasi biasa tidak bisa menyalakan/mematikan tethering sistem atau mengubah
-  SSID/password sistem di Android 10 non-root. Jangan mengklaim bisa.
-- Hotspot otomatis saat start memakai `startLocalOnlyHotspot()`: butuh izin
-  `ACCESS_FINE_LOCATION` + Lokasi (GPS) aktif, SSID/password acak dari sistem,
-  dan **tidak meneruskan internet**. Untuk tethering internet, arahkan pengguna
-  ke pengaturan hotspot sistem.
-- Jangan menambah izin yang tidak dipakai (misalnya `INTERNET`).
+- Aplikasi biasa tidak bisa menyalakan/mematikan tethering sistem lewat API
+  langsung di Android 10 non-root. Jangan mengklaim API publik bisa; alur
+  hotspot internet memakai otomasi layanan aksesibilitas yang diaktifkan
+  pengguna di layar Setelan hotspot sistem.
+- Hotspot otomatis saat start harus mempertahankan internet (hotspot sistem),
+  bukan `startLocalOnlyHotspot()` yang tanpa internet. Toleransi perbedaan
+  tampilan ColorOS/Android: laporkan error dengan jujur dan sediakan fallback
+  pengaturan manual + QR profil.
+- Jangan menambah izin yang tidak dipakai (misalnya `INTERNET`, lokasi, atau
+  Wi-Fi) bila otomasi aksesibilitas tidak membutuhkannya.
 
 ## 8. Gaya komunikasi
 

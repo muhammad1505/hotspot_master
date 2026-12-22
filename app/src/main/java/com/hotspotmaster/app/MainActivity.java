@@ -1,25 +1,17 @@
 package com.hotspotmaster.app;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.location.LocationManager;
 import android.net.TrafficStats;
 import android.net.Uri;
-import android.net.wifi.SoftApConfiguration;
-import android.net.wifi.WifiConfiguration;
-import android.net.wifi.WifiManager;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -50,14 +42,11 @@ public class MainActivity extends Activity {
   private static final int WHITE = Color.WHITE, MUTED = Color.rgb(153, 170, 192), ON_BLUE = Color.rgb(5, 16, 27);
   private static final int WARN = Color.rgb(255, 184, 77);
   private static final long REFRESH_MS = 10_000L;
-  private static final int REQ_LOCATION = 41;
-  private static final int HS_IDLE = 0, HS_STARTING = 1, HS_ACTIVE = 2, HS_NEED_PERMISSION = 3,
-      HS_LOCATION_OFF = 4, HS_ERROR = 5;
-  private static final long HOTSPOT_TIMEOUT_MS = 12_000L;
+  private static final String STATE_AUTO_DONE = "auto_done";
 
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable tick = this::refreshLive;
-  private final Runnable hotspotTimeout = this::onHotspotTimeout;
+  private final HotspotAuto.Listener autoListener = this::onHotspotAutoChanged;
   private SharedPreferences sp;
   private float density;
   private EditText ssid, pass, hours, quota;
@@ -67,39 +56,21 @@ public class MainActivity extends Activity {
   private ImageView hotspotQr;
   private Button hotspotAction;
   private LinearLayout hotspotPassRow;
-  private WifiManager.LocalOnlyHotspotReservation reservation;
-  private int hotspotState = HS_IDLE;
-  private int hotspotAttempt;
-  private boolean autoStartAllowed = true;
+  private boolean autoStartDone;
   private boolean showHotspotPass;
-  private String hotspotSsid, hotspotPass, hotspotError, lastHotspotQrData;
+  private String lastHotspotQrData;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
     density = getResources().getDisplayMetrics().density;
     sp = Core.sp(this);
+    if (b != null) autoStartDone = b.getBoolean(STATE_AUTO_DONE, false);
     build();
-    if (b == null) {
-      boolean openTether = getIntent() != null && getIntent().getBooleanExtra(EXTRA_OPEN_TETHER, false);
-      if (openTether) {
-        autoStartAllowed = false;
-        handleIntent(getIntent());
-      } else {
-        autoStartOnLaunch();
-      }
+    if (b == null && getIntent() != null && getIntent().getBooleanExtra(EXTRA_OPEN_TETHER, false)) {
+      autoStartDone = true; // pintasan notifikasi: buka pengaturan manual tanpa otomasi ulang
+      handleIntent(getIntent());
     }
-  }
-
-  @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-    if (requestCode != REQ_LOCATION) return;
-    if (hasLocationPermission()) {
-      startHotspotFlow();
-    } else {
-      hotspotState = HS_NEED_PERMISSION;
-      hotspotError = "Izin lokasi ditolak. Hotspot lokal membutuhkan izin Lokasi (Fine Location) di Android 10.";
-      renderHotspot();
-    }
+    renderHotspot();
   }
 
   @Override protected void onNewIntent(Intent i) {
@@ -108,14 +79,20 @@ public class MainActivity extends Activity {
     handleIntent(i);
   }
 
+  @Override protected void onStart() {
+    super.onStart();
+    HotspotAuto.addListener(autoListener);
+  }
+
+  @Override protected void onStop() {
+    HotspotAuto.removeListener(autoListener);
+    super.onStop();
+  }
+
   @Override protected void onResume() {
     super.onResume();
-    if (autoStartAllowed && reservation == null && hotspotState != HS_STARTING
-        && (hotspotState == HS_NEED_PERMISSION || hotspotState == HS_LOCATION_OFF)
-        && hasLocationPermission()) {
-      hotspotError = null;
-      startHotspotFlow();
-    }
+    renderHotspot();
+    maybeAutoStartHotspot();
     refreshLive();
   }
 
@@ -125,9 +102,22 @@ public class MainActivity extends Activity {
     saveFields();
   }
 
-  @Override protected void onDestroy() {
-    super.onDestroy();
-    stopReservation();
+  @Override protected void onSaveInstanceState(Bundle out) {
+    super.onSaveInstanceState(out);
+    out.putBoolean(STATE_AUTO_DONE, autoStartDone);
+  }
+
+  private void onHotspotAutoChanged() {
+    renderHotspot();
+    maybeAutoStartHotspot();
+  }
+
+  private void maybeAutoStartHotspot() {
+    if (autoStartDone || HotspotAuto.isRunning()) return;
+    if (!HotspotAuto.isServiceEnabled(this) || !HotspotAuto.isConnected()) return;
+    autoStartDone = true;
+    HotspotAuto.start(this, HotspotAuto.OP_START);
+    renderHotspot();
   }
 
   private void handleIntent(Intent i) {
@@ -212,11 +202,11 @@ public class MainActivity extends Activity {
     TextView brand = text("HOTSPOT MASTER", 22, WHITE);
     brand.setTypeface(null, android.graphics.Typeface.BOLD);
     add(root, brand, 0);
-    add(root, text("Hotspot langsung aktif + QR untuk dibagikan • Android 10", 13, MUTED), 2);
+    add(root, text("Hotspot internet otomatis + QR • Android 10", 13, MUTED), 2);
 
-    // Hotspot lokal otomatis + QR
+    // Hotspot internet otomatis + QR
     LinearLayout c = card(root);
-    add(c, text("HOTSPOT & QR", 16, WHITE), 0);
+    add(c, text("HOTSPOT INTERNET & QR", 16, WHITE), 0);
     hotspotStatus = text("", 14, BLUE);
     add(c, hotspotStatus, 8);
 
@@ -256,7 +246,7 @@ public class MainActivity extends Activity {
     hotspotAction.setOnClickListener(v -> onHotspotAction());
     add(c, hotspotAction, 10);
 
-    Button open = button("BUKA PENGATURAN HOTSPOT SISTEM", false);
+    Button open = button("BUKA PENGATURAN HOTSPOT (MANUAL)", false);
     open.setOnClickListener(v -> openHotspotSettings());
     add(c, open, 8);
 
@@ -271,7 +261,7 @@ public class MainActivity extends Activity {
     pass = field("Password Wi-Fi (8–63 karakter)",
         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, "pass");
     add(cfg, pass, 8);
-    add(cfg, text("Untuk hotspot sistem (tethering internet) yang diatur dari Pengaturan. Tidak mengubah SSID/password sistem.", 11, MUTED), 8);
+    add(cfg, text("Isi manual bila SSID/sandi hotspot tidak terbaca otomatis. Tidak mengubah SSID/password sistem.", 11, MUTED), 8);
     Button qr = button("BUAT QR CODE WI-FI", true);
     qr.setOnClickListener(v -> showQr());
     add(cfg, qr, 10);
@@ -344,267 +334,73 @@ public class MainActivity extends Activity {
     handler.postDelayed(tick, REFRESH_MS);
   }
 
-  // ---------- hotspot lokal otomatis + QR ----------
+  // ---------- hotspot internet otomatis + QR ----------
 
-  private boolean hasLocationPermission() {
-    return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-  }
-
-  private boolean isLocationEnabled() {
-    LocationManager lm = getSystemService(LocationManager.class);
-    return lm != null && lm.isLocationEnabled();
-  }
-
-  private void autoStartOnLaunch() {
-    autoStartAllowed = true;
-    if (!hasLocationPermission()) {
-      requestHotspotPermission(true);
-      return;
-    }
-    startHotspotFlow();
-  }
-
-  private void requestHotspotPermission(boolean fromLaunch) {
-    if (hasLocationPermission()) {
-      startHotspotFlow();
-      return;
-    }
-    if (!fromLaunch && sp.getBoolean("locAsked", false)
-        && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
-      openAppSettings();
-      return;
-    }
-    sp.edit().putBoolean("locAsked", true).apply();
-    hotspotState = HS_NEED_PERMISSION;
-    hotspotError = "Izinkan akses Lokasi agar aplikasi bisa menyalakan hotspot lokal dan membuat QR.";
-    renderHotspot();
-    requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, REQ_LOCATION);
-  }
-
-  private void startHotspotFlow() {
-    if (hotspotState == HS_STARTING || reservation != null) return;
-    if (!hasLocationPermission()) {
-      hotspotState = HS_NEED_PERMISSION;
-      hotspotError = "Izin lokasi diperlukan untuk menyalakan hotspot lokal.";
-      renderHotspot();
-      return;
-    }
-    if (!isLocationEnabled()) {
-      hotspotState = HS_LOCATION_OFF;
-      hotspotError = "Lokasi (GPS) sedang mati. Aktifkan Lokasi agar hotspot lokal bisa dinyalakan.";
-      renderHotspot();
-      return;
-    }
-    startLocalOnlyHotspot();
-  }
-
-  private void startLocalOnlyHotspot() {
-    WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-    if (wifi == null) {
-      hotspotState = HS_ERROR;
-      hotspotError = "Wi-Fi tidak tersedia di perangkat ini.";
-      renderHotspot();
-      return;
-    }
-    stopReservation();
-    final int attempt = ++hotspotAttempt;
-    hotspotState = HS_STARTING;
-    hotspotError = null;
-    hotspotSsid = null;
-    hotspotPass = null;
-    lastHotspotQrData = null;
-    renderHotspot();
-    handler.postDelayed(hotspotTimeout, HOTSPOT_TIMEOUT_MS);
+  private void openAccessibilitySettings() {
     try {
-      wifi.startLocalOnlyHotspot(new WifiManager.LocalOnlyHotspotCallback() {
-        @Override public void onStarted(WifiManager.LocalOnlyHotspotReservation res) {
-          if (attempt != hotspotAttempt) {
-            try { res.close(); } catch (Exception ignored) { }
-            return;
-          }
-          handler.removeCallbacks(hotspotTimeout);
-          reservation = res;
-          readHotspotInfo(res);
-          showHotspotPass = false;
-          hotspotState = HS_ACTIVE;
-          hotspotError = null;
-          renderHotspot();
-        }
-
-        @Override public void onStopped() {
-          if (attempt != hotspotAttempt) return;
-          handler.removeCallbacks(hotspotTimeout);
-          reservation = null;
-          hotspotSsid = null;
-          hotspotPass = null;
-          lastHotspotQrData = null;
-          hotspotState = HS_IDLE;
-          hotspotError = "Hotspot dimatikan sistem.";
-          autoStartAllowed = false;
-          renderHotspot();
-        }
-
-        @Override public void onFailed(int reason) {
-          if (attempt != hotspotAttempt) return;
-          handler.removeCallbacks(hotspotTimeout);
-          hotspotState = HS_ERROR;
-          hotspotError = hotspotFailMessage(reason);
-          renderHotspot();
-        }
-      }, handler);
-    } catch (Exception e) {
-      handler.removeCallbacks(hotspotTimeout);
-      hotspotState = HS_ERROR;
-      hotspotError = "Hotspot gagal dinyalakan (" + e.getClass().getSimpleName() + "). Periksa izin Lokasi dan Wi-Fi.";
-      renderHotspot();
+      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    } catch (ActivityNotFoundException e) {
+      toast("Buka Setelan > Aksesibilitas > Hotspot otomatis (HOTSPOT MASTER)");
     }
-  }
-
-  private void onHotspotTimeout() {
-    if (hotspotState != HS_STARTING) return;
-    hotspotAttempt++;
-    hotspotState = HS_ERROR;
-    hotspotError = "Waktu habis saat menyalakan hotspot. Coba lagi.";
-    renderHotspot();
-  }
-
-  private String hotspotFailMessage(int reason) {
-    if (reason == WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL) {
-      return "Tidak ada kanal Wi-Fi yang tersedia untuk hotspot.";
-    }
-    if (reason == WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE) {
-      return "Mode Wi-Fi tidak kompatibel. Putuskan koneksi Wi-Fi lalu coba lagi.";
-    }
-    if (reason == WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED) {
-      return "Tethering tidak diizinkan di perangkat ini (mungkin dibatasi operator atau kebijakan perangkat).";
-    }
-    return "Hotspot gagal dinyalakan. Coba lagi atau gunakan pengaturan hotspot sistem.";
-  }
-
-  private void stopReservation() {
-    hotspotAttempt++;
-    handler.removeCallbacks(hotspotTimeout);
-    WifiManager.LocalOnlyHotspotReservation r = reservation;
-    reservation = null;
-    if (r != null) {
-      try { r.close(); } catch (Exception ignored) { }
-    }
-  }
-
-  private void stopHotspot() {
-    stopReservation();
-    hotspotSsid = null;
-    hotspotPass = null;
-    lastHotspotQrData = null;
-    hotspotState = HS_IDLE;
-    hotspotError = "Hotspot dimatikan.";
-    autoStartAllowed = false;
-    renderHotspot();
   }
 
   private void onHotspotAction() {
-    switch (hotspotState) {
-      case HS_ACTIVE:
-        stopHotspot();
-        break;
-      case HS_NEED_PERMISSION:
-        if (hasLocationPermission()) startHotspotFlow();
-        else requestHotspotPermission(false);
-        break;
-      case HS_LOCATION_OFF:
-        openLocationSettings();
-        break;
-      case HS_STARTING:
-        break;
-      default:
-        autoStartAllowed = true;
-        hotspotError = null;
-        hotspotState = HS_IDLE;
-        startHotspotFlow();
-        break;
+    if (HotspotAuto.isRunning()) return;
+    if (!HotspotAuto.isServiceEnabled(this) || !HotspotAuto.isConnected()) {
+      openAccessibilitySettings();
+      return;
     }
-  }
-
-  private void openLocationSettings() {
-    try {
-      startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-    } catch (Exception e) {
-      toast("Aktifkan Lokasi (GPS) dari pengaturan cepat");
-    }
-  }
-
-  private void openAppSettings() {
-    try {
-      startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
-    } catch (ActivityNotFoundException e) {
-      toast("Buka Setelan > Aplikasi > HOTSPOT MASTER > Izin");
-    }
-  }
-
-  @SuppressWarnings("deprecation")
-  private void readHotspotInfo(WifiManager.LocalOnlyHotspotReservation res) {
-    String s = null, p = null;
-    try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        SoftApConfiguration cfg = res.getSoftApConfiguration();
-        if (cfg != null) {
-          s = cleanWifiValue(cfg.getSsid());
-          p = cleanWifiValue(cfg.getPassphrase());
-        }
-      } else {
-        WifiConfiguration cfg = res.getWifiConfiguration();
-        if (cfg != null) {
-          s = cleanWifiValue(cfg.SSID);
-          p = cleanWifiValue(cfg.preSharedKey);
-        }
+    if (HotspotAuto.isHotspotOn()) {
+      if (!HotspotAuto.start(this, HotspotAuto.OP_STOP)) {
+        toast(HotspotAuto.getError() == null ? "Gagal memulai otomasi" : HotspotAuto.getError());
       }
-    } catch (Exception ignored) {
+    } else {
+      autoStartDone = true;
+      if (!HotspotAuto.start(this, HotspotAuto.OP_START)) {
+        toast(HotspotAuto.getError() == null ? "Gagal memulai otomasi" : HotspotAuto.getError());
+      }
     }
-    hotspotSsid = s;
-    hotspotPass = p;
-  }
-
-  private static String cleanWifiValue(String raw) {
-    if (raw == null) return null;
-    String v = raw.trim();
-    if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) v = v.substring(1, v.length() - 1).trim();
-    if (v.isEmpty() || v.toLowerCase(java.util.Locale.US).startsWith("<unknown")) return null;
-    return v;
+    renderHotspot();
   }
 
   private void renderHotspot() {
     if (hotspotStatus == null) return;
-    switch (hotspotState) {
-      case HS_STARTING:
-        hotspotStatus.setText("…  Menyalakan hotspot lokal...");
-        hotspotStatus.setTextColor(BLUE);
-        break;
-      case HS_ACTIVE:
-        hotspotStatus.setText("●  HOTSPOT AKTIF — pindai QR untuk terhubung");
-        hotspotStatus.setTextColor(GREEN);
-        break;
-      case HS_NEED_PERMISSION:
-        hotspotStatus.setText("●  IZIN LOKASI DIBUTUHKAN");
-        hotspotStatus.setTextColor(WARN);
-        break;
-      case HS_LOCATION_OFF:
-        hotspotStatus.setText("●  LOKASI (GPS) MATI");
-        hotspotStatus.setTextColor(WARN);
-        break;
-      case HS_ERROR:
-        hotspotStatus.setText("●  HOTSPOT GAGAL DINYALAKAN");
-        hotspotStatus.setTextColor(WARN);
-        break;
-      default:
-        hotspotStatus.setText("○  Hotspot lokal belum aktif");
-        hotspotStatus.setTextColor(BLUE);
-        break;
+    boolean enabled = HotspotAuto.isServiceEnabled(this);
+    boolean connected = HotspotAuto.isConnected();
+    boolean running = HotspotAuto.isRunning();
+    int op = HotspotAuto.getOperation();
+    boolean on = HotspotAuto.isHotspotOn();
+    String autoSsid = HotspotAuto.getSsid();
+    String autoPass = HotspotAuto.getPassword();
+    String err = HotspotAuto.getError();
+
+    if (running) {
+      if (op == HotspotAuto.OP_STOP) {
+        hotspotStatus.setText("…  Mematikan hotspot...");
+      } else {
+        hotspotStatus.setText("…  Menyalakan hotspot internet & membaca QR...");
+      }
+      hotspotStatus.setTextColor(BLUE);
+    } else if (!enabled) {
+      hotspotStatus.setText("●  LAYANAN OTOMATIS BELUM AKTIF");
+      hotspotStatus.setTextColor(WARN);
+    } else if (!connected) {
+      hotspotStatus.setText("●  MENYAMBUNGKAN LAYANAN OTOMATIS...");
+      hotspotStatus.setTextColor(WARN);
+    } else if (err != null && !err.isEmpty()) {
+      hotspotStatus.setText("●  HOTSPOT GAGAL / BELUM SIAP");
+      hotspotStatus.setTextColor(WARN);
+    } else if (on) {
+      hotspotStatus.setText("●  HOTSPOT INTERNET AKTIF — pindai QR untuk terhubung");
+      hotspotStatus.setTextColor(GREEN);
+    } else {
+      hotspotStatus.setText("○  Hotspot internet belum aktif");
+      hotspotStatus.setTextColor(BLUE);
     }
 
-    boolean active = hotspotState == HS_ACTIVE;
-    boolean hasQr = active && hotspotSsid != null;
+    boolean hasQr = on && autoSsid != null && autoPass != null && !running;
     if (hasQr) {
-      String data = Core.wifiQrPayload(hotspotSsid, hotspotPass);
+      String data = Core.wifiQrPayload(autoSsid, autoPass);
       if (!data.equals(lastHotspotQrData)) {
         try {
           int target = Math.min(getResources().getDisplayMetrics().widthPixels - dp(96), dp(212));
@@ -620,59 +416,63 @@ public class MainActivity extends Activity {
       hotspotQr.setVisibility(View.GONE);
     }
 
-    if (active && hotspotSsid != null) {
-      hotspotSsidText.setText("Nama hotspot (SSID): " + hotspotSsid);
+    if (on && autoSsid != null) {
+      hotspotSsidText.setText("Nama hotspot (SSID): " + autoSsid);
       hotspotSsidText.setVisibility(View.VISIBLE);
     } else {
       hotspotSsidText.setVisibility(View.GONE);
     }
 
-    if (active && hotspotPass != null) {
-      hotspotPassText.setText("Password: " + (showHotspotPass ? hotspotPass : "••••••••"));
+    if (on && autoPass != null) {
+      hotspotPassText.setText("Sandi hotspot: " + (showHotspotPass ? autoPass : "••••••••"));
       hotspotPassToggle.setText(showHotspotPass ? "Sembunyikan" : "Tampilkan");
       hotspotPassRow.setVisibility(View.VISIBLE);
     } else {
       hotspotPassRow.setVisibility(View.GONE);
     }
 
-    if (active && hotspotSsid == null) {
-      hotspotHint.setText("Hotspot aktif, tetapi nama/password tidak bisa dibaca dari sistem. Lihat di Pengaturan hotspot sistem.");
+    if (!enabled) {
+      hotspotHint.setText("Aktifkan Layanan Aksesibilitas \"Hotspot otomatis (HOTSPOT MASTER)\" sekali saja. Setelah itu aplikasi bisa menyalakan hotspot internet, membaca SSID/sandi, lalu kembali sendiri menampilkan QR.");
+    } else if (running) {
+      hotspotHint.setText("Membuka pengaturan hotspot sebentar untuk otomasi...");
+    } else if (on && autoSsid == null) {
+      hotspotHint.setText("Hotspot internet aktif, tetapi nama hotspot tidak terbaca otomatis. Isi profil manual di bawah untuk membuat QR.");
+    } else if (on && autoPass == null) {
+      hotspotHint.setText("Hotspot internet aktif, tetapi sandi hotspot tidak terbaca otomatis. Isi profil manual di bawah untuk membuat QR.");
+    } else if (on) {
+      hotspotHint.setText("Hotspot sistem aktif dan membagikan koneksi internet. QR dibuat dari SSID dan sandi hotspot yang sedang aktif.");
     } else {
-      hotspotHint.setText("Hotspot lokal dibuat otomatis oleh aplikasi (tanpa internet). Untuk tethering internet, gunakan pengaturan hotspot sistem di bawah.");
+      hotspotHint.setText("Saat aplikasi dibuka, hotspot internet dinyalakan otomatis lewat pengaturan sistem lalu aplikasi kembali menampilkan QR. Tidak perlu bolak-balik ke Pengaturan.");
     }
 
-    if (hotspotError != null && !hotspotError.isEmpty()) {
-      hotspotErrorText.setText(hotspotError);
+    if (err != null && !err.isEmpty()) {
+      hotspotErrorText.setText(err);
       hotspotErrorText.setVisibility(View.VISIBLE);
     } else {
       hotspotErrorText.setVisibility(View.GONE);
     }
 
-    switch (hotspotState) {
-      case HS_ACTIVE:
-        hotspotAction.setText("MATIKAN HOTSPOT");
-        hotspotAction.setEnabled(true);
-        break;
-      case HS_STARTING:
-        hotspotAction.setText("MENYALAKAN HOTSPOT...");
-        hotspotAction.setEnabled(false);
-        break;
-      case HS_NEED_PERMISSION:
-        hotspotAction.setText("BERI IZIN LOKASI");
-        hotspotAction.setEnabled(true);
-        break;
-      case HS_LOCATION_OFF:
-        hotspotAction.setText("BUKA PENGATURAN LOKASI");
-        hotspotAction.setEnabled(true);
-        break;
-      default:
-        hotspotAction.setText("NYALAKAN HOTSPOT");
-        hotspotAction.setEnabled(true);
-        break;
+    if (!enabled) {
+      hotspotAction.setText("AKTIFKAN LAYANAN OTOMATIS");
+      hotspotAction.setEnabled(true);
+    } else if (running) {
+      hotspotAction.setText(op == HotspotAuto.OP_STOP ? "MEMATIKAN HOTSPOT..." : "MENYALAKAN HOTSPOT...");
+      hotspotAction.setEnabled(false);
+    } else if (!connected) {
+      hotspotAction.setText("PERIKSA IZIN AKSESIBILITAS");
+      hotspotAction.setEnabled(true);
+    } else if (on) {
+      hotspotAction.setText("MATIKAN HOTSPOT");
+      hotspotAction.setEnabled(true);
+    } else {
+      hotspotAction.setText("NYALAKAN HOTSPOT");
+      hotspotAction.setEnabled(true);
     }
 
     if (hasQr) {
-      hotspotQr.setOnClickListener(v -> showQrDialog(hotspotSsid, hotspotPass, "QR Hotspot"));
+      final String qrSsid = autoSsid;
+      final String qrPass = autoPass;
+      hotspotQr.setOnClickListener(v -> showQrDialog(qrSsid, qrPass, "QR Hotspot"));
     } else {
       hotspotQr.setOnClickListener(null);
     }
@@ -681,11 +481,7 @@ public class MainActivity extends Activity {
   // ---------- aksi ----------
 
   private void openHotspotSettings() {
-    try {
-      startActivity(new Intent("android.settings.TETHER_SETTINGS"));
-    } catch (Exception e) {
-      startActivity(new Intent(Settings.ACTION_SETTINGS));
-    }
+    if (!HotspotAuto.openHotspotSettings(this)) toast("Pengaturan hotspot tidak dapat dibuka");
   }
 
   private void openBackgroundSettings() {
